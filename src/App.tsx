@@ -315,22 +315,27 @@ export default function App() {
   // Mount Three.js stage ONCE
   useEffect(() => {
     if (!canvasMountRef.current) return;
-    const stage = new PokeVaultStage(canvasMountRef.current);
-    stageRef.current = stage;
-    stage.setQualityMode(save.qualityMode);
-    stage.setPackSet(PACK_SETS[0]);
-    stage.setMode('pack');
-    stage.setCallbacks({
-      onPackRipRequest: () => handleOpenPackRef.current(),
-      onBoxOpenRequest: () => handleOpenBoxRef.current(),
-      onCardSwipeNext: () => handleAdvanceRevealRef.current(),
-      onShopNearStation: (id) => setNearStationId(id),
-      onShopStationInteract: (id) => handleShopStationInteractRef.current(id),
-      onShopPlayerMove: (x, z, yaw) => setShopPose({ x, z, yaw }),
-      onCutsceneChange: (cs) => setCutsceneState(cs),
-    });
+    let stage: PokeVaultStage | null = null;
+    try {
+      stage = new PokeVaultStage(canvasMountRef.current);
+      stageRef.current = stage;
+      stage.setQualityMode(save.qualityMode);
+      stage.setPackSet(PACK_SETS[0]);
+      stage.setMode('pack');
+      stage.setCallbacks({
+        onPackRipRequest: () => handleOpenPackRef.current(),
+        onBoxOpenRequest: () => handleOpenBoxRef.current(),
+        onCardSwipeNext: () => handleAdvanceRevealRef.current(),
+        onShopNearStation: (id) => setNearStationId(id),
+        onShopStationInteract: (id) => handleShopStationInteractRef.current(id),
+        onShopPlayerMove: (x, z, yaw) => setShopPose({ x, z, yaw }),
+        onCutsceneChange: (cs) => setCutsceneState(cs),
+      });
+    } catch {
+      stageRef.current = null;
+    }
     return () => {
-      stage.dispose();
+      stage?.dispose();
       stageRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
