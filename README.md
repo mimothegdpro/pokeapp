@@ -1,11 +1,20 @@
-<div align="center">
+# PokéVault 3D
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Interactive 3D Pokémon TCG pack & booster box simulator with holographic GLSL shaders, walkable 3D PokéVault City & Card Shop, 600+ collectible Pokémon across 12 sets, Quests Hub, 6-Gym Battle Stadium, Mystery Capsules, PokéPhone companion, and rare-card summoning cutscenes.
 
-  <h1>Built with AI Studio</h2>
+## Local Development
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+```bash
+npm install
+npm run dev
+```
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+Open `http://localhost:3000`.
 
-</div>
+## Production Build & GitHub Pages
+
+```bash
+npm run build
+```
+
+This repository includes `.github/workflows/deploy.yml` configured with relative `./` asset resolution (`vite.config.ts`). After pushing to `main`, enable **Settings → Pages → Build and deployment → Source: GitHub Actions** to publish live on GitHub Pages.

@@ -1,0 +1,6 @@
+{
+  "name": "PokéVault 3D",
+  "description": "Interactive 3D Pokémon TCG pack opening simulator, 600+ real Pokémon binder, and 3D tabletop battle arena with authentic holographic shaders.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
