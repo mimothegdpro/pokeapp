@@ -246,7 +246,7 @@ class SoundEngine {
     this.cutsceneBus = null;
   }
 
-  public playCutsceneBuildUp(tier: 1 | 2 | 3, chargeDuration: number) {
+  public playCutsceneBuildUp(tier: 1 | 2 | 3 | 4, chargeDuration: number) {
     const ctx = this.ensureContext();
     if (!ctx) return;
     this.stopCutsceneBuildUp();
@@ -261,16 +261,16 @@ class SoundEngine {
     const riserOsc = ctx.createOscillator();
     const riserGain = ctx.createGain();
     riserOsc.type = 'sawtooth';
-    riserOsc.frequency.setValueAtTime(55, now);
-    riserOsc.frequency.exponentialRampToValueAtTime(tier === 3 ? 280 : 210, now + chargeDuration);
+    riserOsc.frequency.setValueAtTime(tier === 4 ? 48 : 55, now);
+    riserOsc.frequency.exponentialRampToValueAtTime(tier >= 4 ? 360 : tier === 3 ? 280 : 210, now + chargeDuration);
 
     const riserFilter = ctx.createBiquadFilter();
     riserFilter.type = 'lowpass';
     riserFilter.frequency.setValueAtTime(180, now);
-    riserFilter.frequency.exponentialRampToValueAtTime(tier === 3 ? 2400 : 1650, now + chargeDuration);
+    riserFilter.frequency.exponentialRampToValueAtTime(tier >= 4 ? 3400 : tier === 3 ? 2400 : 1650, now + chargeDuration);
 
     riserGain.gain.setValueAtTime(0.0001, now);
-    riserGain.gain.linearRampToValueAtTime(tier === 3 ? 0.075 : 0.055, now + chargeDuration * 0.85);
+    riserGain.gain.linearRampToValueAtTime(tier >= 4 ? 0.095 : tier === 3 ? 0.075 : 0.055, now + chargeDuration * 0.85);
     riserGain.gain.exponentialRampToValueAtTime(0.0001, now + chargeDuration + 0.04);
 
     riserOsc.connect(riserFilter);
@@ -280,15 +280,22 @@ class SoundEngine {
     riserOsc.stop(now + chargeDuration + 0.06);
 
     // 2. Heartbeat anticipation pulses leading to the drop
-    const beats = tier === 3 ? [0.02, 0.36, 0.68, 0.96, 1.2] : tier === 2 ? [0.02, 0.36, 0.68, 0.96] : [0.02, 0.38, 0.72];
+    const beats =
+      tier === 4
+        ? [0.02, 0.34, 0.64, 0.9, 1.12, 1.32]
+        : tier === 3
+        ? [0.02, 0.36, 0.68, 0.96, 1.2]
+        : tier === 2
+        ? [0.02, 0.36, 0.68, 0.96]
+        : [0.02, 0.38, 0.72];
     beats.forEach((delay, idx) => {
-      if (delay >= chargeDuration - 0.12) return;
+      if (delay >= chargeDuration - 0.1) return;
       const t = now + delay;
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(118 + idx * 14, t);
-      osc.frequency.exponentialRampToValueAtTime(36, t + 0.22);
+      osc.frequency.exponentialRampToValueAtTime(34, t + 0.22);
       g.gain.setValueAtTime(0.0001, t);
       g.gain.linearRampToValueAtTime(0.11 + idx * 0.015, t + 0.012);
       g.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
@@ -300,26 +307,28 @@ class SoundEngine {
 
     // 3. Ascending crystal arpeggio shimmer
     const scale =
-      tier === 3
+      tier === 4
+        ? [261.63, 329.63, 392, 523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98, 2093]
+        : tier === 3
         ? [392, 493.88, 587.33, 739.99, 880, 1174.66, 1479.98]
         : tier === 2
         ? [329.63, 440, 523.25, 659.25, 880, 1046.5]
         : [293.66, 392, 493.88, 587.33, 783.99];
-    const step = (chargeDuration * 0.86) / scale.length;
+    const step = (chargeDuration * 0.88) / scale.length;
     scale.forEach((freq, i) => {
-      const t = now + 0.08 + i * step;
+      const t = now + 0.06 + i * step;
       const osc = ctx.createOscillator();
       const g = ctx.createGain();
       osc.type = i % 2 === 0 ? 'triangle' : 'sine';
       osc.frequency.setValueAtTime(freq, t);
-      osc.frequency.exponentialRampToValueAtTime(freq * 1.03, t + 0.25);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.03, t + 0.26);
       g.gain.setValueAtTime(0.0001, t);
-      g.gain.linearRampToValueAtTime(0.042 + i * 0.005, t + 0.015);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
+      g.gain.linearRampToValueAtTime(0.044 + i * 0.005, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
       osc.connect(g);
       g.connect(bus);
       osc.start(t);
-      osc.stop(t + 0.3);
+      osc.stop(t + 0.32);
     });
   }
 
@@ -330,6 +339,19 @@ class SoundEngine {
     this.playTone(180, 46, 0.36, 'triangle', 0.09);
     this.playNoise(0.42, 2400, 11000, 0.12);
     this.playReveal(rarity);
+  }
+
+  public playGodPackDrop() {
+    this.stopCutsceneBuildUp();
+    // Twin cosmic sub-bass drops + white-noise prism shatter + golden 10-note fanfare
+    this.playTone(130, 24, 0.72, 'sine', 0.18);
+    this.playTone(220, 40, 0.45, 'triangle', 0.11, 0.03);
+    this.playNoise(0.6, 2000, 12000, 0.14);
+    const notes = [261.63, 329.63, 392, 523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98, 2093];
+    notes.forEach((n, i) => {
+      this.playTone(n, n * 1.015, 0.95, 'sine', 0.068, i * 0.048);
+      this.playTone(n * 0.5, n * 0.5, 0.8, 'triangle', 0.042, i * 0.048 + 0.02);
+    });
   }
 
   public playReveal(rarity: Rarity) {

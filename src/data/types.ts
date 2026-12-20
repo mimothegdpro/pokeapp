@@ -274,7 +274,7 @@ export interface GymLeaderDef {
 }
 
 export interface MysteryCapsuleDef {
-  id: 'mystery_slab' | 'shiny_hunter' | 'cosmic_vault';
+  id: 'mystery_slab' | 'shiny_hunter' | 'cosmic_vault' | 'god_pack';
   name: string;
   cost: number;
   subtitle: string;

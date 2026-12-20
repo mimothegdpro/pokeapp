@@ -1,4 +1,4 @@
-import { buildCardForPokemon, PACK_SETS } from './sets';
+import { buildCardForPokemon, openBoosterPack, PACK_SETS } from './sets';
 import { DAILY_QUESTS, getCollectorTitle, getQuestProgress } from './shopData';
 import {
   AchievementDef,
@@ -336,9 +336,25 @@ export const MYSTERY_CAPSULES: MysteryCapsuleDef[] = [
     accentColor: '#a855f7',
     cardCount: 1,
   },
+  {
+    id: 'god_pack',
+    name: 'God Pack Capsule',
+    cost: 2400,
+    subtitle: 'Guaranteed 10-card GOD PACK · Ultra Rare through Galaxy Secret!',
+    accentColor: '#fde047',
+    cardCount: 10,
+  },
 ];
 
 export function rollMysteryCapsule(capsule: MysteryCapsuleDef): PokemonCard[] {
+  if (
+    capsule.id === 'god_pack' ||
+    (capsule.id === 'cosmic_vault' && Math.random() < 0.08) ||
+    (capsule.id === 'shiny_hunter' && Math.random() < 0.05)
+  ) {
+    const set = PACK_SETS[Math.floor(Math.random() * PACK_SETS.length)];
+    return openBoosterPack(set, { forceGodPack: true });
+  }
   const out: PokemonCard[] = [];
   for (let i = 0; i < capsule.cardCount; i++) {
     const set = PACK_SETS[Math.floor(Math.random() * PACK_SETS.length)];

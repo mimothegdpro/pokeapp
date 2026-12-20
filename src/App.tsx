@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BattleView } from './components/BattleView';
 import { BinderView, BinderViewMode } from './components/BinderView';
 import { CardInspectModal } from './components/CardInspectModal';
+import { CutsceneOverlay } from './components/CutsceneOverlay';
 import { PackStageView } from './components/PackStageView';
 import { PokePhoneModal } from './components/PokePhoneModal';
 import { QuestsHubView } from './components/QuestsHubView';
@@ -19,9 +20,11 @@ import {
 } from './data/megaData';
 import {
   buildCardForPokemon,
+  isGodPack,
   isInsaneRarity,
   openBoosterBox,
   openBoosterPack,
+  openMultiPack,
   PACK_SETS,
   reconstructCardFromUid,
 } from './data/sets';
@@ -213,6 +216,7 @@ export default function App() {
     active: false,
     phase: 'none',
     card: null,
+    isGodPack: false,
   });
 
   // Box queue state
@@ -220,6 +224,7 @@ export default function App() {
   const [boxQueue, setBoxQueue] = useState<PokemonCard[][]>([]);
   const [boxPackIndex, setBoxPackIndex] = useState(0);
   const [boxAllCards, setBoxAllCards] = useState<PokemonCard[]>([]);
+  const [bundlePackCount, setBundlePackCount] = useState(1);
 
   // 3D Card Inspector
   const [inspectedCard, setInspectedCard] = useState<PokemonCard | null>(null);
@@ -387,8 +392,29 @@ export default function App() {
           ownedDex[c.dexId] = true;
         }
         const xpRes = applyXpGain(prev.level, prev.xp, xpGain);
+        let godPackHit = isGodPack(cards);
+        if (!godPackHit && cards.length >= 10) {
+          for (let i = 0; i + 10 <= cards.length; i += 10) {
+            if (isGodPack(cards.slice(i, i + 10))) {
+              godPackHit = true;
+              break;
+            }
+          }
+        }
         const topInsane = cards.find((c) => isInsaneRarity(c.rarity));
-        const pullFeedLog = topInsane
+        const pullFeedLog = godPackHit
+          ? [
+              {
+                id: `gp-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+                title: 'GOD PACK UNLOCKED!',
+                detail: `Pulled a 10/10 Ultra Rare to Galaxy Secret God Pack in ${cards[0]?.setName ?? 'PokéVault'}!`,
+                color: '#fde047',
+                timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                kind: 'pull' as const,
+              },
+              ...prev.pullFeedLog,
+            ].slice(0, 14)
+          : topInsane
           ? [
               {
                 id: `pf-${Date.now()}-${Math.floor(Math.random() * 999)}`,
@@ -447,7 +473,7 @@ export default function App() {
   const handleOpenPack = useCallback(
     (overrideSet?: PackSet, freeOverride = false) => {
       const targetSet = overrideSet ?? selectedSet;
-      if (!overrideSet && packPhaseRef.current !== 'pack') return;
+      if (!overrideSet && packPhaseRef.current !== 'pack' && packPhaseRef.current !== 'summary') return;
       const cost = freeOverride ? 0 : targetSet.cost;
       if (cost > 0 && save.coins < cost) {
         showToast('Not enough PokéCoins! Visit the 3D Shop or sell cards.');
@@ -463,6 +489,7 @@ export default function App() {
       setOpenMode('pack');
       setTab('packs');
       setBoxModeActive(false);
+      setBundlePackCount(1);
       setBoxQueue([]);
       setBoxAllCards([]);
       setPulledCards(cards);
@@ -475,7 +502,10 @@ export default function App() {
       stageRef.current?.triggerPackRip(() => {
         setPackPhase('reveal');
         stageRef.current?.showRevealCards(cards, 0);
-      });
+        if (isGodPack(cards)) {
+          showToast('GOD PACK! Every single card is Ultra Rare to Galaxy Secret!');
+        }
+      }, 1);
     },
     [selectedSet, save.coins, save.pityCounter, save.ownedUpgrades, commitPulledCards, showToast]
   );
@@ -498,6 +528,7 @@ export default function App() {
       setTab('packs');
       setOpenMode('box');
       setBoxModeActive(true);
+      setBundlePackCount(6);
       setBoxQueue(packs);
       setBoxPackIndex(0);
       setBoxAllCards(flat);
@@ -511,40 +542,54 @@ export default function App() {
       stageRef.current?.triggerBoxOpen(() => {
         setPackPhase('reveal');
         stageRef.current?.showRevealCards(packs[0], 0);
+        if (isGodPack(packs[0])) {
+          showToast('GOD PACK IN BOOSTER BOX! 10/10 Ultra Rare to Galaxy Secret!');
+        }
       });
     },
     [selectedSet, save.coins, commitPulledCards, showToast]
   );
 
-  const handleOpenTriplePack = useCallback(() => {
-    if (packPhaseRef.current !== 'pack') return;
-    const cost = selectedSet.cost * 3;
-    if (cost > 0 && save.coins < cost) {
-      showToast('Need more PokéCoins for a 3-Pack Bundle!');
-      return;
-    }
-    const packs = openBoosterBox(selectedSet, 3);
-    const flat = packs.flat();
-    const freshUids = commitPulledCards(flat, cost, false, 3);
+  const handleOpenMultiPack = useCallback(
+    (count: 3 | 5 | 10) => {
+      if (packPhaseRef.current !== 'pack' && packPhaseRef.current !== 'summary') return;
+      const cost = selectedSet.cost * count;
+      if (cost > 0 && save.coins < cost) {
+        showToast(`Need ${cost} PokéCoins to rip ${count}× ${selectedSet.name} packs!`);
+        return;
+      }
+      const hasLucky = save.ownedUpgrades.includes('lucky_charm');
+      const packs = openMultiPack(selectedSet, count, {
+        boosted: hasLucky,
+        pityCounter: save.pityCounter,
+      });
+      const flat = packs.flat();
+      const freshUids = commitPulledCards(flat, cost, false, count);
 
-    setTab('packs');
-    setOpenMode('pack');
-    setBoxModeActive(true);
-    setBoxQueue(packs);
-    setBoxPackIndex(0);
-    setBoxAllCards(flat);
-    setPulledCards(packs[0]);
-    setNewCardUids(freshUids);
-    setRevealIndex(0);
-    setPackPhase('ripping');
-    stageRef.current?.setPackSet(selectedSet);
-    stageRef.current?.setMode('pack');
-    stageRef.current?.triggerPackRip(() => {
-      setPackPhase('reveal');
-      stageRef.current?.showRevealCards(packs[0], 0);
-    });
-    showToast(`Ripping 3× ${selectedSet.name} Bundle!`);
-  }, [selectedSet, save.coins, commitPulledCards, showToast]);
+      setTab('packs');
+      setOpenMode('pack');
+      setBoxModeActive(true);
+      setBundlePackCount(count);
+      setBoxQueue(packs);
+      setBoxPackIndex(0);
+      setBoxAllCards(flat);
+      setPulledCards(packs[0]);
+      setNewCardUids(freshUids);
+      setRevealIndex(0);
+      setPackPhase('ripping');
+      stageRef.current?.setPackSet(selectedSet);
+      stageRef.current?.setMode('pack');
+      stageRef.current?.triggerPackRip(() => {
+        setPackPhase('reveal');
+        stageRef.current?.showRevealCards(packs[0], 0);
+        if (isGodPack(packs[0])) {
+          showToast(`GOD PACK IN ${count}× BUNDLE! 10/10 Ultra Rare to Galaxy Secret!`);
+        }
+      }, count);
+      showToast(`Ripping ${count}× ${selectedSet.name} Packs (${flat.length} cards)!`);
+    },
+    [selectedSet, save.coins, save.ownedUpgrades, save.pityCounter, commitPulledCards, showToast]
+  );
 
   const handleNextBoxPack = useCallback(() => {
     const nextIdx = boxPackIndex + 1;
@@ -552,12 +597,16 @@ export default function App() {
       setPackPhase('summary');
       return;
     }
+    const nextPack = boxQueue[nextIdx];
     setBoxPackIndex(nextIdx);
-    setPulledCards(boxQueue[nextIdx]);
+    setPulledCards(nextPack);
     setRevealIndex(0);
     setPackPhase('reveal');
-    stageRef.current?.showRevealCards(boxQueue[nextIdx], 0);
-  }, [boxPackIndex, boxQueue]);
+    stageRef.current?.showRevealCards(nextPack, 0);
+    if (isGodPack(nextPack)) {
+      showToast(`GOD PACK on Pack ${nextIdx + 1}! 10/10 Ultra+ Hits!`);
+    }
+  }, [boxPackIndex, boxQueue, showToast]);
 
   const handleAdvanceReveal = useCallback(() => {
     if (packPhaseRef.current !== 'reveal') return;
@@ -595,6 +644,19 @@ export default function App() {
       soundEngine.playUiClick();
       setReturnTabAfterInspect(tab);
       setInspectedCard(card);
+    },
+    [tab]
+  );
+
+  const handleReplaySummaryCutscene = useCallback(
+    (card: PokemonCard, asGodPack: boolean) => {
+      soundEngine.playUiClick();
+      setReturnTabAfterInspect(tab);
+      setInspectedCard(card);
+      window.setTimeout(() => {
+        stageRef.current?.showInspectCard(card);
+        stageRef.current?.replayInspectCutscene(card, asGodPack);
+      }, 40);
     },
     [tab]
   );
@@ -878,6 +940,7 @@ export default function App() {
       const rarPool: Rarity[] = ['Rainbow Rare', 'Prismatic Tera', 'Galaxy Secret'];
       bonusCard = buildCardForPokemon(set, dex, rarPool[Math.floor(Math.random() * rarPool.length)]);
     }
+    const bonusWasNew = bonusCard ? !save.ownedCounts[bonusCard.uid] : false;
     setSave((prev) => {
       const xpRes = applyXpGain(prev.level, prev.xp, reward.xp);
       const sealedPackCounts = { ...prev.sealedPackCounts };
@@ -905,6 +968,17 @@ export default function App() {
       };
     });
     soundEngine.playLevelUp();
+    if (bonusCard) {
+      setActiveStation(null);
+      setPhoneOpen(false);
+      setBoxModeActive(false);
+      setPulledCards([bonusCard]);
+      setNewCardUids(bonusWasNew ? new Set([bonusCard.uid]) : new Set());
+      setRevealIndex(0);
+      setTab('packs');
+      setPackPhase('reveal');
+      stageRef.current?.showRevealCards([bonusCard], 0);
+    }
     showToast(
       bonusCard
         ? `Day 7 Streak! +${reward.coins}c & ${bonusCard.name} (${bonusCard.rarity})!`
@@ -952,6 +1026,7 @@ export default function App() {
         return;
       }
       const cards = rollMysteryCapsule(capsule);
+      const godPack = isGodPack(cards);
       const freshUids = new Set<string>();
       for (const c of cards) {
         if (!save.ownedCounts[c.uid]) freshUids.add(c.uid);
@@ -977,7 +1052,20 @@ export default function App() {
           ownedDex[c.dexId] = true;
           if (gradedMap[c.uid]) gradedCards[c.uid] = gradedMap[c.uid];
         }
-        const xpRes = applyXpGain(prev.level, prev.xp, 90 + insaneHits * 45);
+        const xpRes = applyXpGain(prev.level, prev.xp, 90 + insaneHits * 45 + (godPack ? 150 : 0));
+        const pullFeedLog = godPack
+          ? [
+              {
+                id: `gp-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+                title: 'GOD PACK CAPSULE!',
+                detail: `${capsule.name} dropped 10/10 Ultra Rare to Galaxy Secret hits!`,
+                color: '#fde047',
+                timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                kind: 'pull' as const,
+              },
+              ...prev.pullFeedLog,
+            ].slice(0, 14)
+          : prev.pullFeedLog;
         return {
           ...prev,
           coins: prev.coins - capsule.cost + xpRes.coinBonus,
@@ -989,20 +1077,24 @@ export default function App() {
           insanePulledTotal: prev.insanePulledTotal + insaneHits,
           mysteryOpenedTotal: prev.mysteryOpenedTotal + 1,
           perfectTensTotal: prev.perfectTensTotal + gem10Hits,
+          pullFeedLog,
         };
       });
 
+      setActiveStation(null);
+      setPhoneOpen(false);
       setBoxModeActive(false);
       setPulledCards(cards);
       setNewCardUids(freshUids);
       setRevealIndex(0);
       setTab('packs');
       setPackPhase('reveal');
-      stageRef.current?.showRevealCards(cards, 0);
-      soundEngine.playReveal(cards[0]?.rarity ?? 'Holo Rare');
+      stageRef.current?.showRevealCards(cards, 0, { isGodPack: godPack });
       const firstGrade = gradedMap[cards[0]?.uid];
       showToast(
-        firstGrade
+        godPack
+          ? `GOD PACK! ${capsule.name} erupted with 10/10 Ultra+ hits!`
+          : firstGrade
           ? `${capsule.name}: ${cards[0].name} graded ${firstGrade.grade === 10 ? 'GEM 10!' : firstGrade.grade}!`
           : `${capsule.name}: Pulled ${cards.length} hit${cards.length > 1 ? 's' : ''}!`
       );
@@ -1114,6 +1206,7 @@ export default function App() {
         const rarPool: Rarity[] = ['Rainbow Rare', 'Prismatic Tera', 'Galaxy Secret'];
         wonCard = buildCardForPokemon(set, dex, rarPool[Math.floor(Math.random() * rarPool.length)]);
       }
+      const wonWasNew = wonCard ? !save.ownedCounts[wonCard.uid] : false;
 
       setSave((prev) => {
         const xpRes = applyXpGain(prev.level, prev.xp, xpGain);
@@ -1137,7 +1230,14 @@ export default function App() {
       });
 
       if (wonCard) {
-        soundEngine.playReveal(wonCard.rarity);
+        setActiveStation(null);
+        setBoxModeActive(false);
+        setPulledCards([wonCard]);
+        setNewCardUids(wonWasNew ? new Set([wonCard.uid]) : new Set());
+        setRevealIndex(0);
+        setTab('packs');
+        setPackPhase('reveal');
+        stageRef.current?.showRevealCards([wonCard], 0);
         showToast(`Secret Hit! Won ${wonCard.name} (${wonCard.rarity})!`);
       } else if (reward.freePackSetId) {
         const packSet = PACK_SETS.find((s) => s.id === reward.freePackSetId) ?? PACK_SETS[0];
@@ -1149,13 +1249,14 @@ export default function App() {
         showToast(`Wheel Win: +${coinGain} PokéCoins!`);
       }
     },
-    [save.ownedUpgrades, showToast, handleOpenPack]
+    [save.ownedCounts, save.ownedUpgrades, showToast, handleOpenPack]
   );
 
   const handleExecuteTrade = useCallback(
     (offer: NpcTradeOffer, giveItems: Array<{ uid: string; qty: number }>) => {
       if (save.completedTradeIds.includes(offer.id)) return;
       const isInsane = isInsaneRarity(offer.rewardCard.rarity);
+      const rewardWasNew = !save.ownedCounts[offer.rewardCard.uid];
       setSave((prev) => {
         const ownedCounts = { ...prev.ownedCounts };
         const ownedDex = { ...prev.ownedDex };
@@ -1190,10 +1291,21 @@ export default function App() {
             removed.size > 0 ? prev.favoriteUids.filter((id) => !removed.has(id)) : prev.favoriteUids,
         };
       });
-      soundEngine.playReveal(offer.rewardCard.rarity);
+      if (isInsane) {
+        setActiveStation(null);
+        setBoxModeActive(false);
+        setPulledCards([offer.rewardCard]);
+        setNewCardUids(rewardWasNew ? new Set([offer.rewardCard.uid]) : new Set());
+        setRevealIndex(0);
+        setTab('packs');
+        setPackPhase('reveal');
+        stageRef.current?.showRevealCards([offer.rewardCard], 0);
+      } else {
+        soundEngine.playReveal(offer.rewardCard.rarity);
+      }
       showToast(`Traded for ${offer.rewardCard.name} (${offer.rewardCard.rarity})!`);
     },
-    [save.completedTradeIds, showToast]
+    [save.completedTradeIds, save.ownedCounts, showToast]
   );
 
   const makeFeedEntry = (
@@ -1584,6 +1696,13 @@ export default function App() {
         return;
       }
       if (inspectedCard) {
+        if (cutsceneState.active) {
+          if (e.key === ' ' || e.key === 'Enter' || e.key === 'Escape' || e.key === 'ArrowRight') {
+            e.preventDefault();
+            stageRef.current?.skipCutscene();
+          }
+          return;
+        }
         if (e.key === 'Escape') handleCloseInspect();
         if (e.key.toLowerCase() === 'f') stageRef.current?.toggleInspectFlip();
         return;
@@ -1802,13 +1921,14 @@ export default function App() {
           boxPackIndex={boxPackIndex}
           boxPackTotal={boxQueue.length}
           boxAllCards={boxAllCards}
+          bundlePackCount={bundlePackCount}
           revealIndex={revealIndex}
           newCardUids={newCardUids}
           coins={save.coins}
           ownedCounts={save.ownedCounts}
           pityCounter={save.pityCounter}
           onOpenPack={() => handleOpenPack()}
-          onOpenTriplePack={handleOpenTriplePack}
+          onOpenMultiPack={handleOpenMultiPack}
           onOpenBox={() => handleOpenBox()}
           onAdvanceReveal={handleAdvanceReveal}
           onPrevReveal={handlePrevReveal}
@@ -1822,6 +1942,7 @@ export default function App() {
           onClaimFreeCoins={handleClaimFreeCoins}
           cutsceneState={cutsceneState}
           onSkipCutscene={() => stageRef.current?.skipCutscene()}
+          onReplayCutscene={handleReplaySummaryCutscene}
         />
       )}
 
@@ -1897,17 +2018,30 @@ export default function App() {
       )}
 
       {inspectedCard && (
-        <CardInspectModal
-          card={inspectedCard}
-          ownedCount={save.ownedCounts[inspectedCard.uid] ?? 0}
-          graded={save.gradedCards[inspectedCard.uid]}
-          ownedUpgrades={save.ownedUpgrades}
-          isFavorite={save.favoriteUids.includes(inspectedCard.uid)}
-          onToggleFavorite={handleToggleFavorite}
-          onFlip={() => stageRef.current?.toggleInspectFlip()}
-          onClose={handleCloseInspect}
-          onSellCard={handleSellCard}
-        />
+        <>
+          <CardInspectModal
+            card={inspectedCard}
+            ownedCount={save.ownedCounts[inspectedCard.uid] ?? 0}
+            graded={save.gradedCards[inspectedCard.uid]}
+            ownedUpgrades={save.ownedUpgrades}
+            isFavorite={save.favoriteUids.includes(inspectedCard.uid)}
+            cutsceneActive={cutsceneState.active}
+            onToggleFavorite={handleToggleFavorite}
+            onFlip={() => stageRef.current?.toggleInspectFlip()}
+            onPlayCutscene={(asGodPack) =>
+              stageRef.current?.replayInspectCutscene(inspectedCard, asGodPack)
+            }
+            onClose={handleCloseInspect}
+            onSellCard={handleSellCard}
+          />
+          {cutsceneState.active && cutsceneState.card && (
+            <CutsceneOverlay
+              cutsceneState={cutsceneState}
+              subtitle={`3D Showcase · ${inspectedCard.setName}`}
+              onSkip={() => stageRef.current?.skipCutscene()}
+            />
+          )}
+        </>
       )}
 
       {phoneOpen && (

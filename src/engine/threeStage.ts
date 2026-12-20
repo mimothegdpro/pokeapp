@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { getBestRarityRank, TYPE_COLORS } from '../data/sets';
+import { getBestRarityRank, isGodPack, TYPE_COLORS } from '../data/sets';
 import { SHOP_STATIONS } from '../data/shopData';
 import { BattleState, EnergyType, PackSet, PokemonCard, QualityMode, Rarity, ShopStationId } from '../data/types';
 import { soundEngine } from './audio';
@@ -21,6 +21,7 @@ export interface CutsceneState {
   active: boolean;
   phase: CutscenePhase;
   card: PokemonCard | null;
+  isGodPack: boolean;
 }
 
 interface BurstParticle {
@@ -227,7 +228,9 @@ export class PokeVaultStage {
   private cutsceneElapsed = 0;
   private cutsceneChargeDur = 1.25;
   private cutsceneTotalDur = 3.35;
-  private cutsceneTier: 1 | 2 | 3 = 1;
+  private cutsceneTier: 1 | 2 | 3 | 4 = 1;
+  private cutsceneIsGodPack = false;
+  private revealIsGodPack = false;
   private cutsceneDropFired = false;
   private cutsceneCard: PokemonCard | null = null;
   private cutsceneColor = new THREE.Color('#fde047');
@@ -1145,9 +1148,12 @@ export class PokeVaultStage {
     this.battleGroup.visible = mode === 'battle';
     this.ambientDust.visible = !isShop && this.qualityMode !== 'eco';
 
-    if (mode !== 'reveal') {
+    if (mode !== 'reveal' && mode !== 'inspect') {
       this.abortCutscene();
+    }
+    if (mode !== 'reveal') {
       this.clearRevealCards();
+      this.revealIsGodPack = false;
     }
 
     this.scene.background = isShop ? _bgShop : this.studioBgColor;
@@ -1263,15 +1269,16 @@ export class PokeVaultStage {
     this.boxLidTex.needsUpdate = true;
   }
 
-  public triggerPackRip(onComplete: () => void) {
+  public triggerPackRip(onComplete: () => void, packCount = 1) {
     if (this.tearState !== 'idle') return;
     this.tearState = 'charging';
     this.tearProgress = 0;
     this.onPackRipComplete = onComplete;
     soundEngine.playPackTear();
-    this.shakeIntensity = 0.1;
+    this.shakeIntensity = Math.min(0.24, 0.09 + packCount * 0.015);
     const color = this.currentPackSet?.accentColor ?? '#fbbf24';
-    this.spawnBurst(color, new THREE.Vector3(0, 1.8, 0.35), 95, 5.2, true, false);
+    const burstCount = Math.min(220, 95 + (packCount - 1) * 14);
+    this.spawnBurst(color, new THREE.Vector3(0, 1.8, 0.35), burstCount, 5.4, true, packCount >= 3);
   }
 
   public triggerBoxOpen(onComplete: () => void) {
@@ -1284,10 +1291,11 @@ export class PokeVaultStage {
     this.spawnBurst(this.currentPackSet?.accentColor ?? '#fde047', new THREE.Vector3(0, 0.8, 0.4), 120, 5.5, true, true);
   }
 
-  public showRevealCards(cards: PokemonCard[], startIndex = 0) {
+  public showRevealCards(cards: PokemonCard[], startIndex = 0, opts?: { isGodPack?: boolean }) {
     this.clearRevealCards();
     this.setMode('reveal');
     this.activeRevealIndex = startIndex;
+    this.revealIsGodPack = Boolean(opts?.isGodPack ?? isGodPack(cards));
 
     cards.forEach((card, i) => {
       const rig = this.createCardRig(card);
@@ -1307,7 +1315,11 @@ export class PokeVaultStage {
     });
 
     if (cards[startIndex]) {
-      this.onRevealHighlight(cards[startIndex]);
+      if (startIndex === 0 && this.revealIsGodPack) {
+        this.startGodPackCutscene(cards[0]);
+      } else {
+        this.onRevealHighlight(cards[startIndex]);
+      }
     }
   }
 
@@ -1343,7 +1355,7 @@ export class PokeVaultStage {
 
   private onRevealHighlight(card: PokemonCard) {
     const rank = getBestRarityRank(card.rarity);
-    if (rank >= 5) {
+    if (!this.revealIsGodPack && rank >= 5) {
       this.startRareCutscene(card, rank);
       return;
     }
@@ -1363,10 +1375,54 @@ export class PokeVaultStage {
     }
   }
 
+  private getActiveCutsceneRig(): CardRig | null {
+    if (this.mode === 'inspect') return this.inspectRig;
+    return this.revealCards[this.activeRevealIndex] ?? null;
+  }
+
+  private startGodPackCutscene(card: PokemonCard) {
+    this.cutsceneTier = 4;
+    this.cutsceneIsGodPack = true;
+    this.cutsceneChargeDur = 1.6;
+    this.cutsceneTotalDur = 4.15;
+    this.cutsceneElapsed = 0;
+    this.cutsceneDropFired = false;
+    this.cutsceneParticleAccum = 0;
+    this.cutsceneCard = card;
+    this.cutscenePhase = 'charge';
+    this.cutsceneColor.set('#fde047');
+
+    this.cutsceneGroup.visible = true;
+    this.cutsceneCore.visible = true;
+    this.cutsceneRaysGroup.visible = false;
+    this.cutsceneRings.forEach((ring) => {
+      ring.visible = true;
+      ring.scale.setScalar(2.85);
+      const mat = ring.material as THREE.MeshBasicMaterial;
+      mat.color.set('#fde047');
+      mat.opacity = 0.35;
+    });
+
+    this.rimLight.color.set('#fde047');
+    (this.pedestalRing.material as THREE.MeshBasicMaterial).color.set('#fde047');
+    this.orbitRing.visible = false;
+
+    const activeRig = this.getActiveCutsceneRig();
+    if (activeRig) {
+      activeRig.group.position.set(0, -0.32, -0.25);
+      activeRig.group.rotation.set(0.22, Math.PI, 0);
+      activeRig.group.scale.setScalar(0.92);
+    }
+
+    soundEngine.playCutsceneBuildUp(4, this.cutsceneChargeDur);
+    this.onCutsceneChange?.({ active: true, phase: 'charge', card, isGodPack: true });
+  }
+
   private startRareCutscene(card: PokemonCard, rank: number) {
     const info = this.getRarityBurstInfo(card.rarity);
     const tier: 1 | 2 | 3 = rank >= 9 ? 3 : rank >= 7 ? 2 : 1;
     this.cutsceneTier = tier;
+    this.cutsceneIsGodPack = false;
     this.cutsceneChargeDur = tier === 3 ? 1.45 : tier === 2 ? 1.25 : 1.05;
     this.cutsceneTotalDur = tier === 3 ? 3.75 : tier === 2 ? 3.35 : 2.95;
     this.cutsceneElapsed = 0;
@@ -1391,7 +1447,7 @@ export class PokeVaultStage {
     (this.pedestalRing.material as THREE.MeshBasicMaterial).color.set(info.color);
     this.orbitRing.visible = false;
 
-    const activeRig = this.revealCards[this.activeRevealIndex];
+    const activeRig = this.getActiveCutsceneRig();
     if (activeRig) {
       activeRig.group.position.set(0, -0.3, -0.25);
       activeRig.group.rotation.set(0.18, Math.PI, 0);
@@ -1399,22 +1455,41 @@ export class PokeVaultStage {
     }
 
     soundEngine.playCutsceneBuildUp(tier, this.cutsceneChargeDur);
-    this.onCutsceneChange?.({ active: true, phase: 'charge', card });
+    this.onCutsceneChange?.({ active: true, phase: 'charge', card, isGodPack: false });
+  }
+
+  public replayInspectCutscene(card: PokemonCard, asGodPack = false) {
+    if (this.mode !== 'inspect') return;
+    this.inspectFlipped = false;
+    if (asGodPack) {
+      this.startGodPackCutscene(card);
+    } else {
+      this.startRareCutscene(card, Math.max(5, getBestRarityRank(card.rarity)));
+    }
   }
 
   public skipCutscene() {
     if (this.cutscenePhase === 'none') return;
     const card = this.cutsceneCard;
+    const isGod = this.cutsceneIsGodPack;
     const wasCharging = this.cutscenePhase === 'charge' && !this.cutsceneDropFired;
     soundEngine.stopCutsceneBuildUp();
 
     if (wasCharging && card) {
       const info = this.getRarityBurstInfo(card.rarity);
-      this.spawnBurst(info.color, _cutOrigin.set(0, 0.18, 0.45), Math.min(160, info.count), 5.2, info.beam, info.doubleRing);
-      soundEngine.playReveal(card.rarity);
-      this.shakeIntensity = Math.max(this.shakeIntensity, info.shake);
-      this.zoomPunch = Math.max(this.zoomPunch, info.zoom * 0.7);
-      const activeRig = this.revealCards[this.activeRevealIndex];
+      this.spawnBurst(
+        isGod ? '#fde047' : info.color,
+        _cutOrigin.set(0, 0.18, 0.45),
+        isGod ? 200 : Math.min(160, info.count),
+        isGod ? 6.0 : 5.2,
+        true,
+        isGod || info.doubleRing
+      );
+      if (isGod) soundEngine.playGodPackDrop();
+      else soundEngine.playReveal(card.rarity);
+      this.shakeIntensity = Math.max(this.shakeIntensity, isGod ? 0.3 : info.shake);
+      this.zoomPunch = Math.max(this.zoomPunch, isGod ? 0.95 : info.zoom * 0.7);
+      const activeRig = this.getActiveCutsceneRig();
       if (activeRig) {
         activeRig.group.rotation.set(0, -0.25, 0);
         activeRig.group.scale.setScalar(1.22);
@@ -1427,12 +1502,13 @@ export class PokeVaultStage {
   private finishCutscene() {
     const card = this.cutsceneCard;
     this.cutscenePhase = 'none';
+    this.cutsceneIsGodPack = false;
     this.cutsceneCard = null;
     this.cutsceneGroup.visible = false;
     this.cutsceneRaysGroup.visible = false;
     this.cutsceneCore.visible = false;
 
-    if (this.mode === 'reveal') {
+    if (this.mode === 'reveal' || this.mode === 'inspect') {
       this.studioBgColor.copy(_bgStudio);
       if (this.scene.fog instanceof THREE.FogExp2) {
         this.scene.fog.color.copy(_bgStudio);
@@ -1447,18 +1523,19 @@ export class PokeVaultStage {
         (this.orbitRing.material as THREE.PointsMaterial).color.set(info.color);
       }
     }
-    this.onCutsceneChange?.({ active: false, phase: 'none', card: null });
+    this.onCutsceneChange?.({ active: false, phase: 'none', card: null, isGodPack: false });
   }
 
   private abortCutscene() {
     if (this.cutscenePhase === 'none') return;
     soundEngine.stopCutsceneBuildUp();
     this.cutscenePhase = 'none';
+    this.cutsceneIsGodPack = false;
     this.cutsceneCard = null;
     this.cutsceneGroup.visible = false;
     this.cutsceneRaysGroup.visible = false;
     this.cutsceneCore.visible = false;
-    this.onCutsceneChange?.({ active: false, phase: 'none', card: null });
+    this.onCutsceneChange?.({ active: false, phase: 'none', card: null, isGodPack: false });
   }
 
   private clearRevealCards() {
@@ -1658,6 +1735,11 @@ export class PokeVaultStage {
         this.shopWalkTarget = { x: rx, z: rz };
         this.shopWorld.setWalkMarker(rx, rz, true);
       }
+    } else if (this.mode === 'inspect' && this.cutscenePhase !== 'none') {
+      if (moved < 18) {
+        this.skipCutscene();
+      }
+      return;
     } else if (this.mode === 'reveal') {
       if (this.cutscenePhase !== 'none') {
         if (moved < 18) {
@@ -1840,23 +1922,21 @@ export class PokeVaultStage {
       }
     } else {
       const revealBaseZ = isNarrow ? 8.2 : 6.1;
+      const isCutsceneMode = (this.mode === 'reveal' || this.mode === 'inspect') && this.cutscenePhase !== 'none';
       if (this.mode === 'battle') {
         _camTargetPos.set(0, isNarrow ? 7.8 : 6.1, isNarrow ? 9.8 : 7.6);
         _camTargetLook.set(0, -0.9, 0.25);
       } else if (this.mode === 'box') {
         _camTargetPos.set(0, isNarrow ? 2.4 : 1.9, isNarrow ? 9.8 : 7.6);
         _camTargetLook.set(0, -0.15, 0);
-      } else if (this.mode === 'inspect') {
-        _camTargetPos.set(0, 0.2, isNarrow ? 8.6 : 6.2);
-        _camTargetLook.set(0, 0.05, 0.2);
-      } else if (this.mode === 'reveal' && this.cutscenePhase !== 'none') {
+      } else if (isCutsceneMode) {
         if (this.cutscenePhase === 'charge') {
           const p = THREE.MathUtils.clamp(this.cutsceneElapsed / this.cutsceneChargeDur, 0, 1);
           const ease = p * p;
           _camTargetPos.set(
-            Math.sin(p * 1.45) * 0.52,
-            0.18 - ease * 0.34,
-            THREE.MathUtils.lerp(revealBaseZ, revealBaseZ * 0.69, ease)
+            Math.sin(p * (this.cutsceneIsGodPack ? 2.1 : 1.45)) * (this.cutsceneIsGodPack ? 0.72 : 0.52),
+            0.18 - ease * 0.36,
+            THREE.MathUtils.lerp(revealBaseZ, revealBaseZ * (this.cutsceneIsGodPack ? 0.65 : 0.69), ease)
           );
           _camTargetLook.set(0, 0.14 + ease * 0.08, 0.1);
         } else {
@@ -1864,12 +1944,15 @@ export class PokeVaultStage {
           const sp = THREE.MathUtils.clamp((this.cutsceneElapsed - this.cutsceneChargeDur) / showcaseDur, 0, 1);
           const arc = Math.sin(sp * Math.PI);
           _camTargetPos.set(
-            Math.sin(sp * Math.PI * 1.1) * (this.cutsceneTier === 3 ? 0.85 : 0.55) * (1 - sp * 0.35),
-            0.1 + arc * 0.12,
+            Math.sin(sp * Math.PI * (this.cutsceneIsGodPack ? 1.6 : 1.1)) * (this.cutsceneTier >= 3 ? 0.85 : 0.55) * (1 - sp * 0.35),
+            0.1 + arc * 0.14,
             THREE.MathUtils.lerp(revealBaseZ * 0.72, revealBaseZ, sp * sp) - this.zoomPunch
           );
           _camTargetLook.set(0, 0.06, 0.12);
         }
+      } else if (this.mode === 'inspect') {
+        _camTargetPos.set(0, 0.2, isNarrow ? 8.6 : 6.2);
+        _camTargetLook.set(0, 0.05, 0.2);
       } else if (this.mode === 'reveal') {
         _camTargetPos.set(0, 0.2, revealBaseZ - this.zoomPunch);
         _camTargetLook.set(0, 0.0, 0);
@@ -1880,7 +1963,7 @@ export class PokeVaultStage {
 
       this.zoomPunch = THREE.MathUtils.damp(this.zoomPunch, 0, 3.2, dt);
 
-      const camSmooth = this.mode === 'reveal' && this.cutscenePhase !== 'none' ? 6.5 : 4.5;
+      const camSmooth = isCutsceneMode ? 6.5 : 4.5;
       this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _camTargetPos.x, camSmooth, dt);
       this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, _camTargetPos.y, camSmooth, dt);
       this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, _camTargetPos.z, camSmooth, dt);
@@ -1980,71 +2063,75 @@ export class PokeVaultStage {
       }
     }
 
-    // Mode 3: Revealed Card Stack + Rare Summoning Cutscene Timeline
-    if (this.mode === 'reveal') {
-      if (this.cutscenePhase !== 'none' && this.cutsceneCard) {
-        this.cutsceneElapsed += dt;
-        const chargeDur = this.cutsceneChargeDur;
-        const totalDur = this.cutsceneTotalDur;
+    // Cutscene Timeline (shared across Reveal & Inspect modes)
+    if ((this.mode === 'reveal' || this.mode === 'inspect') && this.cutscenePhase !== 'none' && this.cutsceneCard) {
+      this.cutsceneElapsed += dt;
+      const chargeDur = this.cutsceneChargeDur;
+      const totalDur = this.cutsceneTotalDur;
 
-        if (this.cutsceneElapsed < chargeDur) {
-          // ACT 1: CHARGE — Darken void, contract vortex rings, tremble silhouette card
-          const p = THREE.MathUtils.clamp(this.cutsceneElapsed / chargeDur, 0, 1);
-          const ease = p * p;
+      if (this.cutsceneElapsed < chargeDur) {
+        const p = THREE.MathUtils.clamp(this.cutsceneElapsed / chargeDur, 0, 1);
+        const ease = p * p;
 
-          this.studioBgColor.lerpColors(_bgStudio, _bgCutscene, Math.min(1, p * 1.4));
-          if (this.scene.fog instanceof THREE.FogExp2) {
-            this.scene.fog.color.copy(this.studioBgColor);
-            this.scene.fog.density = THREE.MathUtils.lerp(0.036, 0.072, p);
-          }
-          this.hemiLight.intensity = THREE.MathUtils.lerp(0.95, 0.22, p);
-          this.keyLight.intensity = THREE.MathUtils.lerp(1.9, 0.42, p);
-          this.rimLight.intensity = 9 + ease * 22;
+        this.studioBgColor.lerpColors(_bgStudio, _bgCutscene, Math.min(1, p * 1.45));
+        if (this.scene.fog instanceof THREE.FogExp2) {
+          this.scene.fog.color.copy(this.studioBgColor);
+          this.scene.fog.density = THREE.MathUtils.lerp(0.036, 0.075, p);
+        }
+        this.hemiLight.intensity = THREE.MathUtils.lerp(0.95, 0.2, p);
+        this.keyLight.intensity = THREE.MathUtils.lerp(1.9, 0.4, p);
+        this.rimLight.intensity = 9 + ease * (this.cutsceneIsGodPack ? 28 : 22);
 
-          if (this.cutsceneTier >= 2) {
-            _cutColor.setHSL((t * 0.65) % 1, 0.92, 0.62);
-            this.rimLight.color.copy(_cutColor);
-          } else {
-            _cutColor.copy(this.cutsceneColor);
-          }
-
-          this.cutsceneCore.visible = true;
-          this.cutsceneCore.scale.setScalar((0.35 + ease * 1.45) * (1 + 0.14 * Math.sin(t * 28)));
-          this.cutsceneCore.rotation.set(t * 4.5, t * 6.2, t * 2.8);
-          (this.cutsceneCore.material as THREE.MeshBasicMaterial).color.copy(_cutColor);
-          (this.cutsceneCore.material as THREE.MeshBasicMaterial).opacity = 0.4 + p * 0.55;
-
-          this.cutsceneRings.forEach((ring, idx) => {
-            if (!ring.visible) return;
-            const ringScale = 2.65 - ease * (1.82 - idx * 0.16);
-            ring.scale.setScalar(Math.max(0.4, ringScale));
-            ring.rotation.x += dt * (2.6 + idx * 1.2 + ease * 5.2);
-            ring.rotation.y += dt * (3.2 - idx * 0.9 + ease * 6.4) * (idx % 2 === 0 ? 1 : -1);
-            const mat = ring.material as THREE.MeshBasicMaterial;
-            mat.opacity = 0.25 + p * 0.7;
-            mat.color.copy(_cutColor);
-          });
-
-          this.cutsceneParticleAccum += dt;
-          if (this.cutsceneParticleAccum > 0.085) {
-            this.cutsceneParticleAccum = 0;
-            this.spawnBurst(
-              _cutColor.getStyle(),
-              _cutOrigin.set((Math.random() - 0.5) * 0.9, -0.35 + Math.random() * 0.7, 0.1),
-              10,
-              2.6,
-              false,
-              false
-            );
-          }
+        if (this.cutsceneTier >= 2) {
+          _cutColor.setHSL((t * (this.cutsceneIsGodPack ? 0.95 : 0.65)) % 1, 0.95, 0.62);
+          this.rimLight.color.copy(_cutColor);
         } else {
-          // ACT 2: DROP TRIGGER (once)
-          if (!this.cutsceneDropFired) {
-            this.cutsceneDropFired = true;
-            this.cutscenePhase = 'drop';
-            const card = this.cutsceneCard;
-            const info = this.getRarityBurstInfo(card.rarity);
+          _cutColor.copy(this.cutsceneColor);
+        }
 
+        this.cutsceneCore.visible = true;
+        this.cutsceneCore.scale.setScalar((0.35 + ease * (this.cutsceneIsGodPack ? 1.75 : 1.45)) * (1 + 0.14 * Math.sin(t * 28)));
+        this.cutsceneCore.rotation.set(t * 4.5, t * 6.2, t * 2.8);
+        (this.cutsceneCore.material as THREE.MeshBasicMaterial).color.copy(_cutColor);
+        (this.cutsceneCore.material as THREE.MeshBasicMaterial).opacity = 0.4 + p * 0.55;
+
+        this.cutsceneRings.forEach((ring, idx) => {
+          if (!ring.visible) return;
+          const ringScale = (this.cutsceneIsGodPack ? 2.85 : 2.65) - ease * (1.82 - idx * 0.16);
+          ring.scale.setScalar(Math.max(0.4, ringScale));
+          ring.rotation.x += dt * (2.6 + idx * 1.2 + ease * (this.cutsceneIsGodPack ? 7.2 : 5.2));
+          ring.rotation.y += dt * (3.2 - idx * 0.9 + ease * (this.cutsceneIsGodPack ? 8.2 : 6.4)) * (idx % 2 === 0 ? 1 : -1);
+          const mat = ring.material as THREE.MeshBasicMaterial;
+          mat.opacity = 0.25 + p * 0.72;
+          mat.color.copy(_cutColor);
+        });
+
+        this.cutsceneParticleAccum += dt;
+        if (this.cutsceneParticleAccum > (this.cutsceneIsGodPack ? 0.055 : 0.085)) {
+          this.cutsceneParticleAccum = 0;
+          this.spawnBurst(
+            _cutColor.getStyle(),
+            _cutOrigin.set((Math.random() - 0.5) * 0.95, -0.35 + Math.random() * 0.7, 0.1),
+            this.cutsceneIsGodPack ? 14 : 10,
+            2.8,
+            false,
+            this.cutsceneIsGodPack
+          );
+        }
+      } else {
+        if (!this.cutsceneDropFired) {
+          this.cutsceneDropFired = true;
+          this.cutscenePhase = 'drop';
+          const card = this.cutsceneCard;
+          const info = this.getRarityBurstInfo(card.rarity);
+
+          if (this.cutsceneIsGodPack) {
+            soundEngine.playGodPackDrop();
+            this.spawnBurst('#fde047', _cutOrigin.set(0, 0.18, 0.45), 220, 6.8, true, true);
+            this.flashLight.intensity = 65;
+            this.shakeIntensity = Math.max(this.shakeIntensity, 0.34);
+            this.zoomPunch = Math.max(this.zoomPunch, 1.18);
+          } else {
             soundEngine.playCutsceneDrop(card.rarity);
             this.spawnBurst(
               info.color,
@@ -2057,71 +2144,72 @@ export class PokeVaultStage {
             this.flashLight.intensity = 52;
             this.shakeIntensity = Math.max(this.shakeIntensity, info.shake * 1.45, 0.24);
             this.zoomPunch = Math.max(this.zoomPunch, info.zoom * 1.3, 0.88);
-            this.cutsceneCore.visible = false;
-            this.cutsceneRaysGroup.visible = true;
-            this.orbitRing.visible = info.orbit;
-            (this.orbitRing.material as THREE.PointsMaterial).color.set(info.color);
-
-            const activeRig = this.revealCards[this.activeRevealIndex];
-            if (activeRig) {
-              activeRig.group.rotation.set(-0.08, -0.45, 0);
-              activeRig.group.scale.setScalar(1.38);
-            }
-            this.onCutsceneChange?.({ active: true, phase: 'drop', card });
-          } else if (this.cutscenePhase === 'drop' && this.cutsceneElapsed >= chargeDur + 0.45) {
-            this.cutscenePhase = 'showcase';
-            this.onCutsceneChange?.({ active: true, phase: 'showcase', card: this.cutsceneCard });
           }
 
-          // ACT 3: SHOWCASE & RECOVERY
-          const showcaseDur = Math.max(0.5, totalDur - chargeDur);
-          const sp = THREE.MathUtils.clamp((this.cutsceneElapsed - chargeDur) / showcaseDur, 0, 1);
+          this.cutsceneCore.visible = false;
+          this.cutsceneRaysGroup.visible = true;
+          this.orbitRing.visible = this.cutsceneIsGodPack || info.orbit;
+          (this.orbitRing.material as THREE.PointsMaterial).color.set(this.cutsceneIsGodPack ? '#fde047' : info.color);
 
-          const recover = Math.pow(sp, 1.3);
-          this.studioBgColor.lerpColors(_bgCutscene, _bgStudio, recover);
-          if (this.scene.fog instanceof THREE.FogExp2) {
-            this.scene.fog.color.copy(this.studioBgColor);
-            this.scene.fog.density = THREE.MathUtils.lerp(0.072, 0.036, recover);
+          const activeRig = this.getActiveCutsceneRig();
+          if (activeRig) {
+            activeRig.group.rotation.set(-0.08, -0.45, 0);
+            activeRig.group.scale.setScalar(1.42);
           }
-          this.hemiLight.intensity = THREE.MathUtils.lerp(0.32, 0.95, recover);
-          this.keyLight.intensity = THREE.MathUtils.lerp(1.4, 1.9, recover);
-          this.rimLight.intensity = THREE.MathUtils.lerp(28, 9, recover);
+          this.onCutsceneChange?.({ active: true, phase: 'drop', card, isGodPack: this.cutsceneIsGodPack });
+        } else if (this.cutscenePhase === 'drop' && this.cutsceneElapsed >= chargeDur + 0.5) {
+          this.cutscenePhase = 'showcase';
+          this.onCutsceneChange?.({ active: true, phase: 'showcase', card: this.cutsceneCard, isGodPack: this.cutsceneIsGodPack });
+        }
 
-          if (this.cutsceneTier >= 2) {
-            _cutColor.setHSL((t * 0.45) % 1, 0.92, 0.64);
-            this.rimLight.color.copy(_cutColor);
-          } else {
-            _cutColor.copy(this.cutsceneColor);
-          }
+        const showcaseDur = Math.max(0.5, totalDur - chargeDur);
+        const sp = THREE.MathUtils.clamp((this.cutsceneElapsed - chargeDur) / showcaseDur, 0, 1);
 
-          // Volumetric god-rays rotate and softly fade out near end
-          this.cutsceneRaysGroup.rotation.z += dt * 0.48;
-          const rayScale = 0.55 + (1 - Math.pow(1 - Math.min(1, sp * 3), 3)) * 0.65;
-          this.cutsceneRaysGroup.scale.setScalar(rayScale);
-          const rayAlpha = sp < 0.6 ? 0.36 : 0.36 * (1 - (sp - 0.6) / 0.4);
-          for (let r = 0; r < this.cutsceneRaysGroup.children.length; r++) {
-            const mesh = this.cutsceneRaysGroup.children[r] as THREE.Mesh;
-            const mat = mesh.material as THREE.MeshBasicMaterial;
-            mat.opacity = Math.max(0, rayAlpha);
-            mat.color.copy(this.cutsceneTier >= 2 && r % 2 === 0 ? _cutColor : this.cutsceneColor);
-          }
+        const recover = Math.pow(sp, 1.3);
+        this.studioBgColor.lerpColors(_bgCutscene, _bgStudio, recover);
+        if (this.scene.fog instanceof THREE.FogExp2) {
+          this.scene.fog.color.copy(this.studioBgColor);
+          this.scene.fog.density = THREE.MathUtils.lerp(0.075, 0.036, recover);
+        }
+        this.hemiLight.intensity = THREE.MathUtils.lerp(0.32, 0.95, recover);
+        this.keyLight.intensity = THREE.MathUtils.lerp(1.4, 1.9, recover);
+        this.rimLight.intensity = THREE.MathUtils.lerp(30, 9, recover);
 
-          // Expanding halo rings
-          this.cutsceneRings.forEach((ring, idx) => {
-            if (!ring.visible) return;
-            ring.scale.setScalar(0.95 + sp * (2.8 + idx * 0.6));
-            ring.rotation.z += dt * 1.4;
-            const mat = ring.material as THREE.MeshBasicMaterial;
-            mat.opacity = Math.max(0, (1 - sp * 1.25) * 0.72);
-            mat.color.copy(_cutColor);
-          });
+        if (this.cutsceneTier >= 2) {
+          _cutColor.setHSL((t * (this.cutsceneIsGodPack ? 0.68 : 0.45)) % 1, 0.94, 0.64);
+          this.rimLight.color.copy(_cutColor);
+        } else {
+          _cutColor.copy(this.cutsceneColor);
+        }
 
-          if (this.cutsceneElapsed >= totalDur) {
-            this.finishCutscene();
-          }
+        this.cutsceneRaysGroup.rotation.z += dt * (this.cutsceneIsGodPack ? 0.72 : 0.48);
+        const rayScale = 0.55 + (1 - Math.pow(1 - Math.min(1, sp * 3), 3)) * 0.65;
+        this.cutsceneRaysGroup.scale.setScalar(rayScale);
+        const rayAlpha = sp < 0.6 ? (this.cutsceneIsGodPack ? 0.44 : 0.36) : (this.cutsceneIsGodPack ? 0.44 : 0.36) * (1 - (sp - 0.6) / 0.4);
+        for (let r = 0; r < this.cutsceneRaysGroup.children.length; r++) {
+          const mesh = this.cutsceneRaysGroup.children[r] as THREE.Mesh;
+          const mat = mesh.material as THREE.MeshBasicMaterial;
+          mat.opacity = Math.max(0, rayAlpha);
+          mat.color.copy(this.cutsceneTier >= 2 && r % 2 === 0 ? _cutColor : this.cutsceneColor);
+        }
+
+        this.cutsceneRings.forEach((ring, idx) => {
+          if (!ring.visible) return;
+          ring.scale.setScalar(0.95 + sp * (2.8 + idx * 0.6));
+          ring.rotation.z += dt * 1.4;
+          const mat = ring.material as THREE.MeshBasicMaterial;
+          mat.opacity = Math.max(0, (1 - sp * 1.25) * 0.72);
+          mat.color.copy(_cutColor);
+        });
+
+        if (this.cutsceneElapsed >= totalDur) {
+          this.finishCutscene();
         }
       }
+    }
 
+    // Mode 3: Revealed Card Stack
+    if (this.mode === 'reveal') {
       const inCutscene = this.cutscenePhase !== 'none';
       for (let i = 0; i < this.revealCards.length; i++) {
         const rig = this.revealCards[i];
@@ -2183,13 +2271,45 @@ export class PokeVaultStage {
     // Mode 4: Single 3D Card Inspector
     if (this.mode === 'inspect' && this.inspectRig) {
       const rig = this.inspectRig;
-      rig.group.position.y = THREE.MathUtils.damp(rig.group.position.y, 0.1 + Math.sin(t * 1.6) * 0.055, 6, dt);
-      const targetRotY = (this.inspectFlipped ? Math.PI : 0) + this.currentTiltY * 1.5;
-      rig.group.rotation.y = THREE.MathUtils.damp(rig.group.rotation.y, targetRotY, 8, dt);
-      rig.group.rotation.x = THREE.MathUtils.damp(rig.group.rotation.x, this.currentTiltX * 0.92, 8, dt);
-      rig.group.scale.setScalar(THREE.MathUtils.damp(rig.group.scale.x, rig.targetScale, 7, dt));
-      rig.holoMat.uniforms.uTime.value = t;
-      rig.holoMat.uniforms.uTilt.value.set(this.currentTiltY * 1.65, -this.currentTiltX * 1.65);
+      if (this.cutscenePhase !== 'none') {
+        if (this.cutscenePhase === 'charge') {
+          const p = THREE.MathUtils.clamp(this.cutsceneElapsed / this.cutsceneChargeDur, 0, 1);
+          const ease = p * p;
+          const vib = 0.045 * ease;
+          rig.group.position.x = Math.sin(t * 76) * vib;
+          rig.group.position.y = THREE.MathUtils.damp(rig.group.position.y, 0.14 + ease * 0.16, 10, dt) + Math.cos(t * 64) * vib * 0.6;
+          rig.group.position.z = THREE.MathUtils.damp(rig.group.position.z, 0.25, 10, dt);
+          rig.group.rotation.x = Math.sin(t * 14) * 0.08 * ease;
+          rig.group.rotation.y = Math.PI + p * Math.PI * 2;
+          rig.group.rotation.z = Math.cos(t * 18) * 0.06 * ease;
+          rig.group.scale.setScalar(THREE.MathUtils.damp(rig.group.scale.x, 0.94 + ease * 0.18, 8, dt));
+          rig.holoMat.uniforms.uTime.value = t;
+          rig.holoMat.uniforms.uTilt.value.set(Math.sin(t * 8) * 1.2, Math.cos(t * 8) * 1.2);
+        } else {
+          const showcaseDur = Math.max(0.5, this.cutsceneTotalDur - this.cutsceneChargeDur);
+          const sp = THREE.MathUtils.clamp((this.cutsceneElapsed - this.cutsceneChargeDur) / showcaseDur, 0, 1);
+          rig.group.position.x = THREE.MathUtils.damp(rig.group.position.x, 0, 10, dt);
+          rig.group.position.y = THREE.MathUtils.damp(rig.group.position.y, 0.12 + Math.sin(t * 2.4) * 0.055, 10, dt);
+          rig.group.position.z = THREE.MathUtils.damp(rig.group.position.z, 0.4, 10, dt);
+          rig.group.rotation.x = THREE.MathUtils.damp(rig.group.rotation.x, Math.sin(sp * Math.PI) * -0.06, 9, dt);
+          rig.group.rotation.y = THREE.MathUtils.damp(rig.group.rotation.y, Math.sin(sp * Math.PI * 2) * 0.22, 8.5, dt);
+          rig.group.rotation.z = THREE.MathUtils.damp(rig.group.rotation.z, 0, 10, dt);
+          rig.group.scale.setScalar(THREE.MathUtils.damp(rig.group.scale.x, 1.18, 8, dt));
+          rig.holoMat.uniforms.uTime.value = t;
+          rig.holoMat.uniforms.uTilt.value.set(Math.sin(sp * Math.PI * 2) * 1.75, Math.cos(sp * Math.PI * 1.5) * 1.15);
+        }
+      } else {
+        rig.group.position.x = THREE.MathUtils.damp(rig.group.position.x, 0, 8, dt);
+        rig.group.position.y = THREE.MathUtils.damp(rig.group.position.y, 0.1 + Math.sin(t * 1.6) * 0.055, 6, dt);
+        rig.group.position.z = THREE.MathUtils.damp(rig.group.position.z, 0.4, 8, dt);
+        const targetRotY = (this.inspectFlipped ? Math.PI : 0) + this.currentTiltY * 1.5;
+        rig.group.rotation.y = THREE.MathUtils.damp(rig.group.rotation.y, targetRotY, 8, dt);
+        rig.group.rotation.x = THREE.MathUtils.damp(rig.group.rotation.x, this.currentTiltX * 0.92, 8, dt);
+        rig.group.rotation.z = THREE.MathUtils.damp(rig.group.rotation.z, 0, 8, dt);
+        rig.group.scale.setScalar(THREE.MathUtils.damp(rig.group.scale.x, rig.targetScale, 7, dt));
+        rig.holoMat.uniforms.uTime.value = t;
+        rig.holoMat.uniforms.uTilt.value.set(this.currentTiltY * 1.65, -this.currentTiltX * 1.65);
+      }
     }
 
     // Mode 5: Battle Arena

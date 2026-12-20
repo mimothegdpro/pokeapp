@@ -16,12 +16,14 @@ import {
   getRarityColor,
   getRaritySymbol,
   getSellValue,
+  isGodPack,
   isInsaneRarity,
   PACK_SETS,
 } from '../data/sets';
 import { PackSet, PokemonCard } from '../data/types';
 import { CutsceneState } from '../engine/threeStage';
 import { CardThumbnail } from './CardThumbnail';
+import { CutsceneOverlay } from './CutsceneOverlay';
 
 interface PackStageViewProps {
   selectedSet: PackSet;
@@ -34,13 +36,14 @@ interface PackStageViewProps {
   boxPackIndex: number;
   boxPackTotal: number;
   boxAllCards: PokemonCard[];
+  bundlePackCount: number;
   revealIndex: number;
   newCardUids: Set<string>;
   coins: number;
   ownedCounts: Record<string, number>;
   pityCounter: number;
   onOpenPack: () => void;
-  onOpenTriplePack: () => void;
+  onOpenMultiPack: (count: 3 | 5 | 10) => void;
   onOpenBox: () => void;
   onAdvanceReveal: () => void;
   onPrevReveal: () => void;
@@ -54,6 +57,7 @@ interface PackStageViewProps {
   onClaimFreeCoins: () => void;
   cutsceneState: CutsceneState;
   onSkipCutscene: () => void;
+  onReplayCutscene?: (card: PokemonCard, asGodPack: boolean) => void;
 }
 
 export function PackStageView({
@@ -67,13 +71,14 @@ export function PackStageView({
   boxPackIndex,
   boxPackTotal,
   boxAllCards,
+  bundlePackCount,
   revealIndex,
   newCardUids,
   coins,
   ownedCounts,
   pityCounter,
   onOpenPack,
-  onOpenTriplePack,
+  onOpenMultiPack,
   onOpenBox,
   onAdvanceReveal,
   onPrevReveal,
@@ -87,6 +92,7 @@ export function PackStageView({
   onClaimFreeCoins,
   cutsceneState,
   onSkipCutscene,
+  onReplayCutscene,
 }: PackStageViewProps) {
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const stripRef = useRef<HTMLDivElement | null>(null);
@@ -99,8 +105,6 @@ export function PackStageView({
   });
 
   const selectedIndex = PACK_SETS.findIndex((s) => s.id === selectedSet.id);
-  const tripleCost = selectedSet.cost * 3;
-  const canAffordTriple = tripleCost === 0 || coins >= tripleCost;
 
   useEffect(() => {
     activeBtnRef.current?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
@@ -162,7 +166,19 @@ export function PackStageView({
     );
     const totalPullValue = cardsToShow.reduce((sum, c) => sum + c.marketValue, 0);
     const insaneHits = sorted.filter((c) => isInsaneRarity(c.rarity));
-    const displayCards = boxModeActive ? sorted.slice(0, 20) : sorted;
+    let hasGodPack = isGodPack(cardsToShow);
+    if (!hasGodPack && boxModeActive && cardsToShow.length >= 10) {
+      for (let i = 0; i + 10 <= cardsToShow.length; i += 10) {
+        if (isGodPack(cardsToShow.slice(i, i + 10))) {
+          hasGodPack = true;
+          break;
+        }
+      }
+    }
+    const displayCards = boxModeActive ? sorted.slice(0, 30) : sorted;
+    const isMultiBundle = boxModeActive && openMode === 'pack' && bundlePackCount > 1;
+    const bundleCost = selectedSet.cost * bundlePackCount;
+    const canAffordBundle = bundleCost === 0 || coins >= bundleCost;
 
     // Extras owned among the pulled cards
     const seenUids = new Set<string>();
@@ -187,11 +203,20 @@ export function PackStageView({
           <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/10 pb-4">
             <div>
               <p className="text-xs font-medium text-slate-400 tabular-nums">
-                {selectedSet.name} · {boxModeActive ? `Booster Box (${boxPackTotal} Packs / ${cardsToShow.length} Cards)` : `${cardsToShow.length} Cards`} · Total Value{' '}
-                <span className="font-mono text-amber-300">{totalPullValue}c</span>
+                {selectedSet.name} ·{' '}
+                {isMultiBundle
+                  ? `${bundlePackCount}× Pack Bundle (${boxPackTotal} Packs / ${cardsToShow.length} Cards)`
+                  : boxModeActive
+                  ? `Booster Box (${boxPackTotal} Packs / ${cardsToShow.length} Cards)`
+                  : `${cardsToShow.length} Cards`}{' '}
+                · Total Value <span className="font-mono text-amber-300">{totalPullValue}c</span>
               </p>
               <h2 className="font-display text-2xl sm:text-3xl font-bold text-white mt-0.5">
-                {boxModeActive ? 'Booster Box Top Hits' : 'Pack Pull Summary'}
+                {isMultiBundle
+                  ? `${bundlePackCount}× Pack Top Hits`
+                  : boxModeActive
+                  ? 'Booster Box Top Hits'
+                  : 'Pack Pull Summary'}
               </h2>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -221,25 +246,61 @@ export function PackStageView({
               >
                 Choose Set
               </button>
-              <button
-                type="button"
-                onClick={openMode === 'box' ? onOpenBox : onOpenPack}
-                disabled={!canAfford}
-                className="px-5 py-2.5 rounded-lg bg-amber-400 hover:bg-amber-300 disabled:bg-slate-700 disabled:text-slate-400 text-sm font-display font-bold text-slate-950 whitespace-nowrap shrink-0 min-h-[44px]"
-              >
-                {openMode === 'box'
-                  ? selectedSet.boxCost === 0
-                    ? 'Open Another Box'
-                    : `Open Box (${selectedSet.boxCost}c)`
-                  : selectedSet.cost === 0
-                  ? 'Open Again Free'
-                  : `Open Again (${selectedSet.cost}c)`}
-              </button>
+              {isMultiBundle && (bundlePackCount === 3 || bundlePackCount === 5 || bundlePackCount === 10) ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenMultiPack(bundlePackCount)}
+                  disabled={!canAffordBundle}
+                  className="px-5 py-2.5 rounded-lg bg-amber-400 hover:bg-amber-300 disabled:bg-slate-700 disabled:text-slate-400 text-sm font-display font-bold text-slate-950 whitespace-nowrap shrink-0 min-h-[44px]"
+                >
+                  {bundleCost === 0
+                    ? `Rip ${bundlePackCount}× Free`
+                    : `Rip ${bundlePackCount}× (${bundleCost}c)`}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={openMode === 'box' ? onOpenBox : onOpenPack}
+                  disabled={!canAfford}
+                  className="px-5 py-2.5 rounded-lg bg-amber-400 hover:bg-amber-300 disabled:bg-slate-700 disabled:text-slate-400 text-sm font-display font-bold text-slate-950 whitespace-nowrap shrink-0 min-h-[44px]"
+                >
+                  {openMode === 'box'
+                    ? selectedSet.boxCost === 0
+                      ? 'Open Another Box'
+                      : `Open Box (${selectedSet.boxCost}c)`
+                    : selectedSet.cost === 0
+                    ? 'Open Again Free'
+                    : `Open Again (${selectedSet.cost}c)`}
+                </button>
+              )}
             </div>
           </div>
 
+          {hasGodPack && (
+            <div className="rounded-xl border border-amber-300/70 bg-gradient-to-r from-amber-500/20 via-pink-500/18 to-cyan-500/20 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="font-display font-extrabold text-sm sm:text-base text-amber-300 flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 shrink-0" />
+                  <span>GOD PACK UNLOCKED! 10/10 Ultra Rare to Galaxy Secret!</span>
+                </p>
+                <p className="text-xs text-slate-200 mt-0.5">
+                  Every single slot hit top-tier chase rarity. Replay the cosmic 3D cutscene anytime.
+                </p>
+              </div>
+              {onReplayCutscene && sorted[0] && (
+                <button
+                  type="button"
+                  onClick={() => onReplayCutscene(sorted[0], true)}
+                  className="px-3.5 py-2 rounded-lg bg-gradient-to-r from-amber-300 via-pink-300 to-cyan-300 text-slate-950 text-xs font-display font-extrabold whitespace-nowrap shrink-0 min-h-[40px]"
+                >
+                  Replay God Pack 3D
+                </button>
+              )}
+            </div>
+          )}
+
           {insaneHits.length > 0 && (
-            <div className="rounded-xl border border-amber-400/40 bg-gradient-to-r from-amber-500/12 via-fuchsia-500/12 to-cyan-500/12 px-4 py-3 flex items-center justify-between gap-3">
+            <div className="rounded-xl border border-amber-400/40 bg-gradient-to-r from-amber-500/12 via-fuchsia-500/12 to-cyan-500/12 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p className="font-display font-bold text-sm text-amber-300">
                   {insaneHits.length} Secret Chase {insaneHits.length === 1 ? 'Hit' : 'Hits'} Pulled!
@@ -248,13 +309,24 @@ export function PackStageView({
                   Best: {insaneHits[0].name} ({insaneHits[0].rarity} · {insaneHits[0].marketValue}c)
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => onInspectCard(insaneHits[0])}
-                className="px-3.5 py-2 rounded-lg bg-amber-400 text-slate-950 text-xs font-display font-bold whitespace-nowrap shrink-0 min-h-[38px]"
-              >
-                View 3D
-              </button>
+              <div className="flex items-center gap-2">
+                {onReplayCutscene && (
+                  <button
+                    type="button"
+                    onClick={() => onReplayCutscene(insaneHits[0], hasGodPack)}
+                    className="px-3.5 py-2 rounded-lg bg-fuchsia-500/25 hover:bg-fuchsia-500/35 border border-fuchsia-400/45 text-fuchsia-100 text-xs font-display font-bold whitespace-nowrap shrink-0 min-h-[40px]"
+                  >
+                    3D Cutscene
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onInspectCard(insaneHits[0])}
+                  className="px-3.5 py-2 rounded-lg bg-amber-400 text-slate-950 text-xs font-display font-bold whitespace-nowrap shrink-0 min-h-[40px]"
+                >
+                  View 3D
+                </button>
+              </div>
             </div>
           )}
 
@@ -302,7 +374,7 @@ export function PackStageView({
           </div>
           {boxModeActive && sorted.length > displayCards.length && (
             <p className="text-center text-xs text-slate-400">
-              Showing top 20 hits of {sorted.length} total cards. Every card is saved in your Binder.
+              Showing top {displayCards.length} hits of {sorted.length} total cards. Every card is saved in your Binder.
             </p>
           )}
         </div>
@@ -313,111 +385,17 @@ export function PackStageView({
   const inCutscene = phase === 'reveal' && cutsceneState.active && cutsceneState.card !== null;
 
   if (inCutscene && cutsceneState.card) {
-    const cCard = cutsceneState.card;
-    const rarityColor = getRarityColor(cCard.rarity);
-    const rarityRank = getBestRarityRank(cCard.rarity);
-    const isCharging = cutsceneState.phase === 'charge';
-    const isDrop = cutsceneState.phase === 'drop';
-    const isNew = newCardUids.has(cCard.uid);
-
     return (
-      <div className="pointer-events-none fixed inset-0 z-40 flex flex-col justify-between">
-        {/* Drop Impact Screen Flash (compositor-only opacity animation, zero blur) */}
-        {isDrop && (
-          <div
-            className="animate-cutscene-flash pointer-events-none fixed inset-0 z-50"
-            style={{
-              background: `radial-gradient(circle at 50% 48%, rgba(255,255,255,0.92) 0%, ${rarityColor}88 38%, transparent 78%)`,
-            }}
-          />
-        )}
-
-        {/* Top Cinema Letterbox Bar */}
-        <div className="animate-cinema-top safe-top w-full bg-[#04060c] border-b border-white/10 px-4 sm:px-8 py-3 sm:py-4 flex items-center justify-between gap-4">
-          <div className="flex flex-col">
-            <span
-              className="text-[11px] sm:text-xs font-mono font-bold tracking-[0.22em] uppercase"
-              style={{ color: rarityColor }}
-            >
-              {isCharging
-                ? rarityRank >= 9
-                  ? 'COSMIC ANOMALY DETECTED'
-                  : rarityRank >= 7
-                  ? 'MYTHIC ENERGY SURGE'
-                  : 'RARE SIGNAL SURGE'
-                : `${getRaritySymbol(cCard.rarity)} ${cCard.rarity.toUpperCase()} SUMMON`}
-            </span>
-            <span className="text-[11px] text-slate-400 tabular-nums mt-0.5">
-              {selectedSet.name} · Card {revealIndex + 1}/{pulledCards.length}
-            </span>
-          </div>
-
-          <button
-            type="button"
-            onClick={onSkipCutscene}
-            className="pointer-events-auto inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-white/10 hover:bg-white/18 border border-white/15 text-xs font-display font-bold text-white transition-colors min-h-[44px] whitespace-nowrap shrink-0"
-          >
-            <FastForward className="w-3.5 h-3.5" />
-            <span>Skip</span>
-          </button>
-        </div>
-
-        {/* Center stays 100% open and unobstructed for the 3D Summoning Vortex & Card */}
-        <div className="flex-1" />
-
-        {/* Bottom Cinema Letterbox Bar */}
-        <div className="animate-cinema-bottom safe-bottom w-full bg-[#04060c] border-t border-white/10 px-4 sm:px-8 py-4 sm:py-5 flex items-center justify-center min-h-[96px] sm:min-h-[112px]">
-          {isCharging ? (
-            <div className="text-center">
-              <p
-                className="font-display text-lg sm:text-2xl font-extrabold tracking-wide"
-                style={{ color: rarityColor }}
-              >
-                {rarityRank >= 9
-                  ? 'Breaking Dimensional Seal...'
-                  : rarityRank >= 7
-                  ? 'Prismatic Resonance Rising...'
-                  : 'Ultra Rare Aura Awakening...'}
-              </p>
-              <p className="text-xs text-slate-400 mt-1">
-                Tap anywhere or press Space to skip
-              </p>
-            </div>
-          ) : (
-            <div className="animate-cutscene-title w-full max-w-2xl flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span
-                    className="text-xs font-mono font-bold tracking-[0.16em] uppercase"
-                    style={{ color: rarityColor }}
-                  >
-                    {getRaritySymbol(cCard.rarity)} {cCard.rarity}
-                  </span>
-                  {isNew && (
-                    <span className="px-1.5 py-0.5 rounded bg-amber-400 text-slate-950 text-[10px] font-display font-extrabold tracking-wider">
-                      NEW
-                    </span>
-                  )}
-                </div>
-                <h2 className="font-display text-2xl sm:text-3xl font-extrabold text-white leading-tight mt-0.5">
-                  {cCard.name}
-                </h2>
-              </div>
-
-              <div className="text-right">
-                <p className="text-[11px] font-mono text-slate-400 tabular-nums">
-                  {cCard.setCode} · {cCard.collectorNumber}
-                </p>
-                <p className="font-mono text-lg sm:text-xl font-bold text-amber-300 tabular-nums">
-                  {cCard.marketValue}c
-                </p>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
+      <CutsceneOverlay
+        cutsceneState={cutsceneState}
+        subtitle={`${selectedSet.name} · Card ${revealIndex + 1}/${pulledCards.length}`}
+        isNew={newCardUids.has(cutsceneState.card.uid)}
+        onSkip={onSkipCutscene}
+      />
     );
   }
+
+  const revealGodPack = phase === 'reveal' && isGodPack(pulledCards);
 
   return (
     <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between pt-16 pb-20 md:pb-5">
@@ -457,15 +435,23 @@ export function PackStageView({
           </div>
         ) : activeCard ? (
           <div className="pointer-events-auto">
-            <p className="text-xs font-medium text-slate-400 tabular-nums">
-              {boxModeActive && `Box ${boxPackIndex + 1}/${boxPackTotal} · `}
-              Card {revealIndex + 1}/{pulledCards.length} ·{' '}
-              <span style={{ color: getRarityColor(activeCard.rarity) }}>
-                {getRaritySymbol(activeCard.rarity)} {activeCard.rarity}
-              </span>
-              {newCardUids.has(activeCard.uid) && (
-                <span className="text-amber-300 font-semibold"> · NEW</span>
+            <p className="text-xs font-medium text-slate-400 tabular-nums flex items-center gap-1.5 flex-wrap">
+              {revealGodPack && (
+                <span className="px-1.5 py-0.5 rounded bg-gradient-to-r from-amber-300 via-pink-400 to-cyan-300 text-slate-950 text-[10px] font-display font-extrabold tracking-wider">
+                  GOD PACK
+                </span>
               )}
+              <span>
+                {boxModeActive &&
+                  `${openMode === 'box' ? 'Box' : 'Pack'} ${boxPackIndex + 1}/${boxPackTotal} · `}
+                Card {revealIndex + 1}/{pulledCards.length} ·{' '}
+                <span style={{ color: getRarityColor(activeCard.rarity) }}>
+                  {getRaritySymbol(activeCard.rarity)} {activeCard.rarity}
+                </span>
+                {newCardUids.has(activeCard.uid) && (
+                  <span className="text-amber-300 font-semibold"> · NEW</span>
+                )}
+              </span>
             </p>
             <h2 className="font-display text-xl sm:text-2xl font-bold text-white leading-tight">
               {activeCard.name}
@@ -640,18 +626,30 @@ export function PackStageView({
                 </button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 flex-1 sm:flex-none justify-end">
-                {openMode === 'pack' && (
-                  <button
-                    type="button"
-                    onClick={onOpenTriplePack}
-                    disabled={!canAffordTriple}
-                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/45 disabled:opacity-35 text-xs font-display font-bold text-cyan-100 whitespace-nowrap shrink-0 min-h-[44px] tabular-nums"
-                  >
-                    <Layers className="w-3.5 h-3.5" />
-                    <span>{tripleCost === 0 ? 'Rip 3× Free' : `Rip 3× · ${tripleCost}c`}</span>
-                  </button>
-                )}
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 flex-1 sm:flex-none justify-end">
+                {openMode === 'pack' &&
+                  ([3, 5, 10] as const).map((mult) => {
+                    const mCost = selectedSet.cost * mult;
+                    const canAffordMult = mCost === 0 || coins >= mCost;
+                    const badgeStyle =
+                      mult === 10
+                        ? 'bg-fuchsia-500/22 hover:bg-fuchsia-500/34 border-fuchsia-400/50 text-fuchsia-100'
+                        : mult === 5
+                        ? 'bg-sky-500/22 hover:bg-sky-500/34 border-sky-400/50 text-sky-100'
+                        : 'bg-cyan-500/20 hover:bg-cyan-500/30 border-cyan-400/45 text-cyan-100';
+                    return (
+                      <button
+                        key={mult}
+                        type="button"
+                        onClick={() => onOpenMultiPack(mult)}
+                        disabled={!canAffordMult}
+                        className={`inline-flex items-center justify-center gap-1 px-2.5 sm:px-3 py-2.5 rounded-lg border disabled:opacity-35 text-xs font-display font-bold whitespace-nowrap shrink-0 min-h-[44px] tabular-nums transition-colors ${badgeStyle}`}
+                      >
+                        <Layers className="w-3.5 h-3.5 shrink-0" />
+                        <span>{mCost === 0 ? `${mult}× Free` : `${mult}× · ${mCost}c`}</span>
+                      </button>
+                    );
+                  })}
                 {!canAfford && (
                   <button
                     type="button"
@@ -711,7 +709,9 @@ export function PackStageView({
                 className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-xs font-medium text-sky-200 whitespace-nowrap shrink-0 min-h-[44px]"
               >
                 <FastForward className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Rip All Box</span>
+                <span className="hidden sm:inline">
+                  {openMode === 'box' ? 'Rip All Box' : `All ${boxPackTotal} Packs`}
+                </span>
               </button>
             )}
 

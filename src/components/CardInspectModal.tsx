@@ -1,4 +1,4 @@
-import { Coins, RotateCw, Star, X } from 'lucide-react';
+import { Coins, RotateCw, Sparkles, Star, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { getRarityColor, getRarityOddsText, getRaritySymbol } from '../data/sets';
 import { getEffectiveSellPrice, getGradeColor, getGradeLabel } from '../data/shopData';
@@ -11,8 +11,10 @@ interface CardInspectModalProps {
   graded?: GradedInfo;
   ownedUpgrades: string[];
   isFavorite: boolean;
+  cutsceneActive?: boolean;
   onToggleFavorite: (uid: string) => void;
   onFlip: () => void;
+  onPlayCutscene?: (asGodPack: boolean) => void;
   onClose: () => void;
   onSellCard: (card: PokemonCard, quantity: number) => void;
 }
@@ -23,8 +25,10 @@ export function CardInspectModal({
   graded,
   ownedUpgrades,
   isFavorite,
+  cutsceneActive = false,
   onToggleFavorite,
   onFlip,
+  onPlayCutscene,
   onClose,
   onSellCard,
 }: CardInspectModalProps) {
@@ -52,6 +56,10 @@ export function CardInspectModal({
     setConfirmingSingle(false);
     onSellCard(card, 1);
   };
+
+  if (cutsceneActive) {
+    return null;
+  }
 
   return (
     <div className="pointer-events-none absolute inset-0 z-30 flex flex-col justify-between md:justify-center md:items-end pt-16 pb-20 md:pb-6 px-3 sm:px-6">
@@ -231,6 +239,26 @@ export function CardInspectModal({
               </button>
             )}
           </div>
+          {onPlayCutscene && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => onPlayCutscene(false)}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-fuchsia-500/20 hover:bg-fuchsia-500/30 border border-fuchsia-400/45 text-xs font-display font-bold text-fuchsia-100 min-h-[40px]"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>3D Cutscene</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onPlayCutscene(true)}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-gradient-to-r from-amber-400/25 via-pink-500/25 to-cyan-400/25 hover:from-amber-400/35 hover:to-cyan-400/35 border border-amber-300/50 text-xs font-display font-bold text-amber-200 min-h-[40px]"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>God Pack FX</span>
+              </button>
+            </div>
+          )}
           {extraCount > 0 && (
             <button
               type="button"

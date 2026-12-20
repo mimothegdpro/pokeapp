@@ -658,7 +658,7 @@ function pickRandom<T>(arr: T[]): T {
 
 export function openBoosterPack(
   set: PackSet,
-  opts?: { guaranteeInsane?: boolean; boosted?: boolean }
+  opts?: { guaranteeInsane?: boolean; boosted?: boolean; forceGodPack?: boolean }
 ): PokemonCard[] {
   const pool = set.poolDexIds.length > 0 ? set.poolDexIds : ALL_IDS;
   const commons = pool.filter((id) => (POKEMON_BY_ID[id]?.stage ?? 0) === 0 && (POKEMON_BY_ID[id]?.baseHp ?? 60) <= 90);
@@ -672,14 +672,14 @@ export function openBoosterPack(
 
   const isSpecialVault = set.id === 'galaxy' || set.id === 'crz' || opts?.boosted;
 
-  // 2.6% God Pack (5% in special vaults!)
-  if (Math.random() < (isSpecialVault ? 0.05 : 0.026)) {
+  // 2.6% God Pack (5% in special vaults / boxes, or forced via God Pack Capsule!)
+  if (opts?.forceGodPack || Math.random() < (isSpecialVault ? 0.05 : 0.026)) {
     return [
-      buildCardForPokemon(set, pickRandom(safeChase), 'Holo Rare'),
       buildCardForPokemon(set, pickRandom(safeChase), 'Ultra Rare'),
       buildCardForPokemon(set, pickRandom(safeChase), 'Ultra Rare'),
       buildCardForPokemon(set, pickRandom(safeChase), 'Illustration Rare'),
       buildCardForPokemon(set, pickRandom(safeChase), 'Illustration Rare'),
+      buildCardForPokemon(set, pickRandom(safeChase), 'Hyper Rare'),
       buildCardForPokemon(set, pickRandom(safeChase), 'Hyper Rare'),
       buildCardForPokemon(set, pickRandom(safeChase), 'Rainbow Rare'),
       buildCardForPokemon(set, pickRandom(safeChase), 'Rainbow Rare'),
@@ -754,6 +754,36 @@ export function openBoosterBox(set: PackSet, packCount = 6): PokemonCard[][] {
       })
     );
   }
+  const gpIdx = packs.findIndex((p) => isGodPack(p));
+  if (gpIdx > 0) {
+    const [gp] = packs.splice(gpIdx, 1);
+    packs.unshift(gp);
+  }
+  return packs;
+}
+
+export function openMultiPack(
+  set: PackSet,
+  packCount: number,
+  opts?: { boosted?: boolean; pityCounter?: number }
+): PokemonCard[][] {
+  const packs: PokemonCard[][] = [];
+  const pityHitSlot = opts?.pityCounter && opts.pityCounter >= 7 ? 0 : -1;
+  const guaranteedSlot =
+    set.cost > 0 && packCount >= 5 ? Math.floor(Math.random() * packCount) : pityHitSlot;
+  for (let i = 0; i < packCount; i++) {
+    packs.push(
+      openBoosterPack(set, {
+        guaranteeInsane: i === guaranteedSlot || i === pityHitSlot,
+        boosted: Boolean(opts?.boosted || (set.cost > 0 && packCount >= 5)),
+      })
+    );
+  }
+  const gpIdx = packs.findIndex((p) => isGodPack(p));
+  if (gpIdx > 0) {
+    const [gp] = packs.splice(gpIdx, 1);
+    packs.unshift(gp);
+  }
   return packs;
 }
 
@@ -772,6 +802,10 @@ export function getBestRarityRank(rarity: Rarity): number {
     'Galaxy Secret': 10,
   };
   return order[rarity];
+}
+
+export function isGodPack(cards: PokemonCard[]): boolean {
+  return cards.length >= 6 && cards.every((c) => getBestRarityRank(c.rarity) >= 4);
 }
 
 export function getRarityColor(rarity: Rarity): string {

@@ -663,7 +663,7 @@ export function ShopStationSheets({
               <p className="text-xs text-slate-400">
                 Crack city-exclusive Mystery Capsules straight from the arcade machines for guaranteed graded slabs, shiny chase hits, and triple secret bundles.
               </p>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 {MYSTERY_CAPSULES.map((cap) => {
                   const canBuy = save.coins >= cap.cost;
                   return (
